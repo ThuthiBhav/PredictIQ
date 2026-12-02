@@ -1,8 +1,14 @@
 import json
-import paho.mqtt.client as mqtt
-
-import sys
 import os
+import ssl
+import sys
+
+import paho.mqtt.client as mqtt
+from dotenv import load_dotenv
+
+
+load_dotenv()
+
 
 sys.path.append(
     os.path.dirname(
@@ -13,20 +19,52 @@ sys.path.append(
 from utils import predict_machine
 
 
-BROKER = "localhost"
-PORT = 1883
+BROKER = os.getenv(
+    "MQTT_BROKER",
+    "dd2f9c99.ala.asia-southeast1.emqxsl.com"
+)
+
+PORT = int(
+    os.getenv(
+        "MQTT_PORT",
+        "8883"
+    )
+)
+
+MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+
+CA_CERT = os.path.join(
+    os.path.dirname(__file__),
+    "certs",
+    "emqx-ca.crt"
+)
 
 SENSOR_TOPIC = "factory/machine/+/sensors"
 RESULT_TOPIC = "factory/machine/result"
 
 
-def on_connect(client, userdata, flags, reason_code, properties=None):
+def on_connect(
+    client,
+    userdata,
+    flags,
+    reason_code,
+    properties=None
+):
 
-    print("Connected to MQTT broker")
+    if reason_code == 0:
 
-    client.subscribe(SENSOR_TOPIC)
+        print("Connected to EMQX MQTT broker")
 
-    print(f"Subscribed to: {SENSOR_TOPIC}")
+        client.subscribe(SENSOR_TOPIC)
+
+        print(f"Subscribed to: {SENSOR_TOPIC}")
+
+    else:
+
+        print(
+            f"MQTT connection failed. Reason code: {reason_code}"
+        )
 
 
 def on_message(client, userdata, msg):
@@ -37,13 +75,11 @@ def on_message(client, userdata, msg):
         print("MQTT message received")
         print("-----------------------------")
 
-        # Get MQTT message
         payload = msg.payload.decode()
 
         print("Raw message:")
         print(payload)
 
-        # Convert JSON string to Python dictionary
         data = json.loads(payload)
 
         print("\nSensor data:")
@@ -67,7 +103,7 @@ def on_message(client, userdata, msg):
         print("\nFinal MQTT result:")
         print(mqtt_result)
 
-        # Publish combined result
+        # Publish prediction result
         client.publish(
             RESULT_TOPIC,
             json.dumps(mqtt_result)
@@ -77,7 +113,7 @@ def on_message(client, userdata, msg):
 
     except Exception as e:
 
-        print("Error processing MQTT message:")
+        print("\nError processing MQTT message:")
         print(e)
 
 
@@ -87,10 +123,22 @@ def start_mqtt():
         mqtt.CallbackAPIVersion.VERSION2
     )
 
+    # MQTT username/password
+    client.username_pw_set(
+        MQTT_USERNAME,
+        MQTT_PASSWORD
+    )
+
+    # TLS/SSL
+    client.tls_set(
+        ca_certs=CA_CERT,
+        tls_version=ssl.PROTOCOL_TLS
+    )
+
     client.on_connect = on_connect
     client.on_message = on_message
 
-    print("Connecting to MQTT broker...")
+    print("Connecting to EMQX MQTT broker...")
 
     client.connect(
         BROKER,

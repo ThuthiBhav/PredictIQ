@@ -1041,9 +1041,72 @@ $("logout-btn").addEventListener("click", () => {
 
 const MQTT_RESULT_URL = "http://127.0.0.1:5000/mqtt-result";
 
+// Keep a warning/critical prediction visible briefly
+// so the dashboard does not immediately switch back
+// to a healthy reading on the next MQTT cycle.
+let lastDisplayedAlert = null;
+let alertHoldUntil = 0;
+
+const ALERT_HOLD_MS = 10000; // 10 seconds
+
+
+function getDashboardPrediction(data) {
+
+    const current = data.prediction || {};
+    const lastCritical = data.last_critical_prediction || {};
+
+    const currentIsAlert =
+        current.machine_failure === true ||
+        ["warning", "critical", "orange", "red"].some(
+            word => String(current.alert || "").toLowerCase().includes(word)
+        );
+
+    const criticalIsAlert =
+        lastCritical.machine_failure === true ||
+        ["warning", "critical", "orange", "red"].some(
+            word => String(lastCritical.alert || "").toLowerCase().includes(word)
+        );
+
+    /*
+     * If the current MQTT prediction itself is warning/critical,
+     * always display it.
+     */
+    if (currentIsAlert) {
+        lastDisplayedAlert = current;
+        alertHoldUntil = Date.now() + ALERT_HOLD_MS;
+        return current;
+    }
+
+    /*
+     * If the backend has stored a previous warning/critical event,
+     * display it temporarily instead of immediately replacing it
+     * with the next healthy prediction.
+     */
+    if (criticalIsAlert && Date.now() < alertHoldUntil) {
+        return lastDisplayedAlert || lastCritical;
+    }
+
+    /*
+     * New critical/warning event detected from backend.
+     */
+    if (criticalIsAlert && !lastDisplayedAlert) {
+        lastDisplayedAlert = lastCritical;
+        alertHoldUntil = Date.now() + ALERT_HOLD_MS;
+        return lastCritical;
+    }
+
+    /*
+     * After the hold period, return to the actual latest prediction.
+     */
+    return current;
+}
+
+
 async function fetchMQTTResult() {
+
     try {
-        const response = await fetch("http://127.0.0.1:5000/mqtt-result");
+
+        const response = await fetch(MQTT_RESULT_URL);
 
         if (!response.ok) {
             throw new Error(`HTTP Error: ${response.status}`);
@@ -1051,40 +1114,87 @@ async function fetchMQTTResult() {
 
         const data = await response.json();
 
-        if (data.alert === "Waiting for sensor data...") {
+        // Ignore response until MQTT has received actual data
+        if (!data.sensor_data || !data.prediction) {
             return;
         }
 
-        // Update machine inputs
+
+        // ==========================================
+        // UPDATE LIVE MACHINE INPUTS
+        // ==========================================
+
         const sensor = data.sensor_data;
 
-        if (sensor) {
-            $("machine-type").value = sensor["Type"];
-            $("air-temp").value = sensor["Air temperature [K]"];
-            $("process-temp").value = sensor["Process temperature [K]"];
-            $("rot-speed").value = sensor["Rotational speed [rpm]"];
-            $("torque").value = sensor["Torque [Nm]"];
-            $("tool-wear").value = sensor["Tool wear [min]"];
+        $("machine-type").value =
+            sensor["Type"] ?? "";
 
-            state.lastInputs = {
-                machine_type: sensor["Type"],
-                air_temperature: sensor["Air temperature [K]"],
-                process_temperature: sensor["Process temperature [K]"],
-                rotational_speed: sensor["Rotational speed [rpm]"],
-                torque: sensor["Torque [Nm]"],
-                tool_wear: sensor["Tool wear [min]"]
-            };
-        }
+        $("air-temp").value =
+            sensor["Air temperature [K]"] ?? "";
 
-        // Update probability, status, graph, etc.
-        handleResult(data);
+        $("process-temp").value =
+            sensor["Process temperature [K]"] ?? "";
 
-    } catch (error) {
-        console.error("MQTT result fetch failed:", error);
+        $("rot-speed").value =
+            sensor["Rotational speed [rpm]"] ?? "";
+
+        $("torque").value =
+            sensor["Torque [Nm]"] ?? "";
+
+        $("tool-wear").value =
+            sensor["Tool wear [min]"] ?? "";
+
+
+        state.lastInputs = {
+            "Type": sensor["Type"],
+            "Air temperature [K]":
+                sensor["Air temperature [K]"],
+            "Process temperature [K]":
+                sensor["Process temperature [K]"],
+            "Rotational speed [rpm]":
+                sensor["Rotational speed [rpm]"],
+            "Torque [Nm]":
+                sensor["Torque [Nm]"],
+            "Tool wear [min]":
+                sensor["Tool wear [min]"]
+        };
+
+
+        // ==========================================
+        // IMPORTANT:
+        // Extract the actual prediction object.
+        // ==========================================
+
+        const prediction = getDashboardPrediction(data);
+
+
+        // Send ONLY the prediction object to handleResult()
+        // because handleResult() expects:
+        // machine_failure
+        // failure_probability
+        // failure_type
+        // alert
+        // etc.
+
+        handleResult(prediction);
+
+    }
+
+    catch (error) {
+
+        console.error(
+            "MQTT result fetch failed:",
+            error
+        );
+
     }
 }
 
+
+// Poll every 2 seconds
 setInterval(fetchMQTTResult, 2000);
+
+// Run immediately
 fetchMQTTResult();
 
 // ==========================================================================

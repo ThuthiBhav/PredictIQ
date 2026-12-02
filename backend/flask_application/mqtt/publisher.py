@@ -1,12 +1,21 @@
 import json
 import time
 import random
+import ssl
 
 import paho.mqtt.client as mqtt
 
+import os
+from dotenv import load_dotenv
 
-BROKER = "localhost"
-PORT = 1883
+load_dotenv()
+
+
+BROKER = os.getenv("MQTT_BROKER")
+PORT = int(os.getenv("MQTT_PORT", "8883"))
+
+MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
 
 TOPIC = "factory/machine/M001/sensors"
 
@@ -15,7 +24,20 @@ client = mqtt.Client(
     mqtt.CallbackAPIVersion.VERSION2
 )
 
-client.connect(BROKER, PORT, 60)
+client.username_pw_set(
+    MQTT_USERNAME,
+    MQTT_PASSWORD
+)
+
+client.tls_set(
+    tls_version=ssl.PROTOCOL_TLS
+)
+
+client.connect(
+    BROKER,
+    PORT,
+    60
+)
 
 
 while True:
@@ -46,10 +68,12 @@ while True:
 
     message = json.dumps(data)
 
-    client.publish(
-        TOPIC,
-        message
+    result = client.publish(
+    TOPIC,
+    message
     )
+
+    print("Publish result:", result.rc)
 
     print("\nPublished sensor data:")
     print(message)

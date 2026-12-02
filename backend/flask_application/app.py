@@ -3,6 +3,7 @@ from flask_cors import CORS
 
 from utils import predict_machine
 from routes import start_mqtt_listener, get_latest_result
+
 import threading
 
 
@@ -46,7 +47,7 @@ def mqtt_result():
     return get_latest_result()
 
 
-if __name__ == "__main__":
+def start_background_mqtt():
 
     mqtt_thread = threading.Thread(
         target=start_mqtt_listener,
@@ -55,7 +56,16 @@ if __name__ == "__main__":
 
     mqtt_thread.start()
 
+
+# Start MQTT listener when Flask/Gunicorn starts
+start_background_mqtt()
+
+
+if __name__ == "__main__":
+
     app.run(
+        host="0.0.0.0",
+        port=5000,
         debug=True,
         use_reloader=False
     )

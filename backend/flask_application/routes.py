@@ -1,12 +1,51 @@
 import json
+import os
+import ssl
+
 import paho.mqtt.client as mqtt
 from flask import jsonify
+from dotenv import load_dotenv
 
-BROKER = "localhost"
-PORT = 1883
+
+load_dotenv()
+
+
+# =========================
+# EMQX CONFIGURATION
+# =========================
+
+BROKER = os.getenv(
+    "MQTT_BROKER",
+    "dd2f9c99.ala.asia-southeast1.emqxsl.com"
+)
+
+PORT = int(
+    os.getenv("MQTT_PORT", "8883")
+)
+
+MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+
+
+CA_CERT = os.path.join(
+    os.path.dirname(__file__),
+    "mqtt",
+    "certs",
+    "emqx-ca.crt"
+)
+
+
+# =========================
+# MQTT TOPICS
+# =========================
 
 SENSOR_TOPIC = "factory/machine/+/sensors"
 RESULT_TOPIC = "factory/machine/result"
+
+
+# =========================
+# LATEST DATA
+# =========================
 
 latest_sensor_data = {
     "Type": "L",
@@ -17,6 +56,7 @@ latest_sensor_data = {
     "Tool wear [min]": 0
 }
 
+
 latest_result = {
     "machine_failure": False,
     "failure_probability": 0,
@@ -25,18 +65,33 @@ latest_result = {
 }
 
 
-def on_connect(client, userdata, flags, reason_code, properties=None):
+# =========================
+# MQTT CALLBACK
+# =========================
 
-    print("Flask MQTT listener connected")
+def on_connect(
+    client,
+    userdata,
+    flags,
+    reason_code,
+    properties=None
+):
 
-    # Listen for sensor data
-    client.subscribe(SENSOR_TOPIC)
+    if reason_code == 0:
 
-    # Listen for ML prediction
-    client.subscribe(RESULT_TOPIC)
+        print("Connected to EMQX MQTT broker")
 
-    print(f"Subscribed to: {SENSOR_TOPIC}")
-    print(f"Subscribed to: {RESULT_TOPIC}")
+        client.subscribe(SENSOR_TOPIC)
+        client.subscribe(RESULT_TOPIC)
+
+        print(f"Subscribed to: {SENSOR_TOPIC}")
+        print(f"Subscribed to: {RESULT_TOPIC}")
+
+    else:
+
+        print(
+            f"MQTT connection failed. Reason code: {reason_code}"
+        )
 
 
 def on_message(client, userdata, msg):
@@ -54,15 +109,20 @@ def on_message(client, userdata, msg):
 
         data = json.loads(payload)
 
-        # Sensor data
-        if msg.topic.startswith("factory/machine/") and msg.topic.endswith("/sensors"):
+
+        # Sensor data received
+        if (
+            msg.topic.startswith("factory/machine/")
+            and msg.topic.endswith("/sensors")
+        ):
 
             latest_sensor_data = data
 
             print("Updated sensor data:")
             print(latest_sensor_data)
 
-        # ML prediction
+
+        # ML prediction received
         elif msg.topic == RESULT_TOPIC:
 
             latest_result = data
@@ -76,14 +136,30 @@ def on_message(client, userdata, msg):
         print(e)
 
 
+# =========================
+# START MQTT LISTENER
+# =========================
+
 def start_mqtt_listener():
 
     client = mqtt.Client(
         mqtt.CallbackAPIVersion.VERSION2
     )
 
+    client.username_pw_set(
+        MQTT_USERNAME,
+        MQTT_PASSWORD
+    )
+
+    client.tls_set(
+        ca_certs=CA_CERT,
+        tls_version=ssl.PROTOCOL_TLS
+    )
+
     client.on_connect = on_connect
     client.on_message = on_message
+
+    print("Connecting to EMQX MQTT broker...")
 
     client.connect(
         BROKER,
@@ -94,9 +170,16 @@ def start_mqtt_listener():
     client.loop_forever()
 
 
+# =========================
+# API RESPONSE
+# =========================
+
 def get_latest_result():
 
     return jsonify({
+
         "sensor_data": latest_sensor_data,
+
         "prediction": latest_result
+
     })

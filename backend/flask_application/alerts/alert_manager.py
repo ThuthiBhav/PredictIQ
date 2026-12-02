@@ -26,3 +26,4 @@ Please inspect the machine immediately.
 """
 
     return send_email_alert(subject, message)
+
