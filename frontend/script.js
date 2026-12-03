@@ -1039,7 +1039,7 @@ $("logout-btn").addEventListener("click", () => {
 // MQTT LIVE PREDICTION INTEGRATION
 // ==========================================
 
-const MQTT_RESULT_URL = "http://127.0.0.1:5000/mqtt-result";
+const MQTT_RESULT_URL = "https://predictiq-3.onrender.com/mqtt-result";
 
 // Keep a warning/critical prediction visible briefly
 // so the dashboard does not immediately switch back
