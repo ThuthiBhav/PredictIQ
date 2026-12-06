@@ -1192,7 +1192,8 @@ async function fetchMQTTResult() {
 
 
 // Poll every 2 seconds
-setInterval(fetchMQTTResult, 2000);
+setInterval(
+  MQTTResult, 2000);
 
 // Run immediately
 fetchMQTTResult();

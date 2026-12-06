@@ -1,6 +1,8 @@
+
 import json
 import os
 import ssl
+import threading
 
 import paho.mqtt.client as mqtt
 from flask import jsonify
@@ -21,17 +23,10 @@ BROKER = os.getenv(
     "dd2f9c99.ala.asia-southeast1.emqxsl.com"
 )
 
-PORT = int(
-    os.getenv("MQTT_PORT", "8883")
-)
+PORT = int(os.getenv("MQTT_PORT", "8883"))
 
 MQTT_USERNAME = os.getenv("MQTT_USERNAME")
 MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
-
-
-# =========================
-# EMQX CA CERTIFICATE
-# =========================
 
 CA_CERT = os.path.join(
     os.path.dirname(__file__),
@@ -50,7 +45,7 @@ RESULT_TOPIC = "factory/machine/result"
 
 
 # =========================
-# LATEST DATA
+# SHARED DATA
 # =========================
 
 latest_sensor_data = {
@@ -62,7 +57,6 @@ latest_sensor_data = {
     "Tool wear [min]": 0
 }
 
-
 latest_result = {
     "machine_failure": False,
     "failure_probability": 0,
@@ -70,9 +64,11 @@ latest_result = {
     "alert": "Waiting for sensor data..."
 }
 
+data_lock = threading.Lock()
+
 
 # =========================
-# MQTT CALLBACK
+# MQTT CALLBACKS
 # =========================
 
 def on_connect(
@@ -86,28 +82,21 @@ def on_connect(
     if reason_code == 0:
 
         print(
-            "Connected to EMQX MQTT broker",
+            f"[MQTT] Connected. PID={os.getpid()}",
             flush=True
         )
 
         client.subscribe(SENSOR_TOPIC)
 
         print(
-            f"Subscribed to: {SENSOR_TOPIC}",
-            flush=True
-        )
-
-        client.subscribe(RESULT_TOPIC)
-
-        print(
-            f"Subscribed to: {RESULT_TOPIC}",
+            f"[MQTT] Subscribed to {SENSOR_TOPIC}",
             flush=True
         )
 
     else:
 
         print(
-            f"MQTT connection failed. Reason code: {reason_code}",
+            f"[MQTT] Connection failed: {reason_code}",
             flush=True
         )
 
@@ -120,207 +109,105 @@ def on_message(client, userdata, msg):
     try:
 
         payload = msg.payload.decode()
-
-        print(
-            "\nMQTT message received:",
-            flush=True
-        )
-
-        print(
-            f"Topic: {msg.topic}",
-            flush=True
-        )
-
-        print(
-            f"Payload: {payload}",
-            flush=True
-        )
-
         data = json.loads(payload)
 
+        print(
+            f"\n[MQTT] Message received | PID={os.getpid()}",
+            flush=True
+        )
 
-        # ==================================================
-        # SENSOR DATA RECEIVED
-        # ==================================================
+        print(
+            f"[MQTT] Topic: {msg.topic}",
+            flush=True
+        )
 
-        if (
+        print(
+            f"[MQTT] Payload: {payload}",
+            flush=True
+        )
+
+        if not (
             msg.topic.startswith("factory/machine/")
             and msg.topic.endswith("/sensors")
         ):
+            return
 
-            latest_sensor_data = data
+        # Update sensor data
+        with data_lock:
+            latest_sensor_data = data.copy()
 
-            print(
-                "Updated sensor data:",
-                flush=True
+        print(
+            f"[MQTT] Sensor data updated | PID={os.getpid()}",
+            flush=True
+        )
+
+        # Run prediction
+        print(
+            "[ML] Running prediction...",
+            flush=True
+        )
+
+        prediction = predict_machine(data)
+
+        print(
+            f"[ML] Prediction: {prediction}",
+            flush=True
+        )
+
+        # Prepare MQTT result
+        mqtt_result = {
+            "sensor_data": data,
+            "machine_failure": prediction.get(
+                "machine_failure", False
+            ),
+            "failure_probability": prediction.get(
+                "failure_probability", 0
+            ),
+            "failure_type": prediction.get(
+                "failure_type"
+            ),
+            "alert": prediction.get(
+                "alert", ""
             )
+        }
 
-            print(
-                latest_sensor_data,
-                flush=True
-            )
+        # Update shared prediction
+        result_state = {
+            "machine_failure": mqtt_result["machine_failure"],
+            "failure_probability": mqtt_result["failure_probability"],
+            "failure_type": mqtt_result["failure_type"],
+            "alert": mqtt_result["alert"]
+        }
 
+        with data_lock:
+            latest_result = result_state.copy()
 
-            # ==============================================
-            # RUN ML PREDICTION
-            # ==============================================
+        print(
+            f"[STATE] Sensor and prediction updated | PID={os.getpid()}",
+            flush=True
+        )
 
-            print(
-                "Running machine failure prediction...",
-                flush=True
-            )
+        # Publish result for any other MQTT consumers
+        result_message = json.dumps(mqtt_result)
 
-            prediction = predict_machine(data)
+        publish_result = client.publish(
+            RESULT_TOPIC,
+            result_message
+        )
 
-            print(
-                "ML Prediction:",
-                flush=True
-            )
-
-            print(
-                prediction,
-                flush=True
-            )
-
-
-            # ==============================================
-            # BUILD RESULT MESSAGE
-            # ==============================================
-
-            mqtt_result = {
-                "sensor_data": data,
-
-                "machine_failure": prediction.get(
-                    "machine_failure",
-                    False
-                ),
-
-                "failure_probability": prediction.get(
-                    "failure_probability",
-                    0
-                ),
-
-                "failure_type": prediction.get(
-                    "failure_type",
-                    None
-                ),
-
-                "alert": prediction.get(
-                    "alert",
-                    ""
-                )
-            }
-
-
-            # ==============================================
-            # STORE LATEST RESULT
-            # ==============================================
-
-            latest_result = {
-                "machine_failure": mqtt_result[
-                    "machine_failure"
-                ],
-
-                "failure_probability": mqtt_result[
-                    "failure_probability"
-                ],
-
-                "failure_type": mqtt_result[
-                    "failure_type"
-                ],
-
-                "alert": mqtt_result[
-                    "alert"
-                ]
-            }
-
-
-            # ==============================================
-            # PUBLISH PREDICTION
-            # ==============================================
-
-            result_message = json.dumps(
-                mqtt_result
-            )
-
-            publish_result = client.publish(
-                RESULT_TOPIC,
-                result_message
-            )
-
-            print(
-                "\nPrediction published to MQTT:",
-                flush=True
-            )
-
-            print(
-                f"Topic: {RESULT_TOPIC}",
-                flush=True
-            )
-
-            print(
-                f"Payload: {result_message}",
-                flush=True
-            )
-
-            print(
-                f"Publish result code: {publish_result.rc}",
-                flush=True
-            )
-
-
-        # ==================================================
-        # PREDICTION RESULT RECEIVED
-        # ==================================================
-
-        elif msg.topic == RESULT_TOPIC:
-
-            latest_result = {
-                "machine_failure": data.get(
-                    "machine_failure",
-                    False
-                ),
-
-                "failure_probability": data.get(
-                    "failure_probability",
-                    0
-                ),
-
-                "failure_type": data.get(
-                    "failure_type",
-                    None
-                ),
-
-                "alert": data.get(
-                    "alert",
-                    ""
-                )
-            }
-
-            print(
-                "Updated prediction:",
-                flush=True
-            )
-
-            print(
-                latest_result,
-                flush=True
-            )
+        print(
+            f"[MQTT] Result published | RC={publish_result.rc}",
+            flush=True
+        )
 
     except Exception as e:
 
         print(
-            "Error processing MQTT message:",
-            flush=True
-        )
-
-        print(
-            str(e),
+            f"[MQTT ERROR] {e}",
             flush=True
         )
 
         import traceback
-
         traceback.print_exc()
 
 
@@ -331,125 +218,72 @@ def on_message(client, userdata, msg):
 def start_mqtt_listener():
 
     print(
-        "Starting MQTT listener...",
+        f"[MQTT] Listener starting | PID={os.getpid()}",
         flush=True
     )
 
     print(
-        f"MQTT broker: {BROKER}",
+        f"[MQTT] Broker: {BROKER}:{PORT}",
         flush=True
     )
 
-    print(
-        f"MQTT port: {PORT}",
-        flush=True
-    )
+    if not MQTT_USERNAME or not MQTT_PASSWORD:
 
-    print(
-        f"MQTT username: {MQTT_USERNAME}",
-        flush=True
-    )
-
-    print(
-        f"CA certificate path: {CA_CERT}",
-        flush=True
-    )
-
-
-    # ==============================================
-    # CHECK CERTIFICATE
-    # ==============================================
+        print(
+            "[MQTT ERROR] MQTT credentials are missing.",
+            flush=True
+        )
+        return
 
     if not os.path.exists(CA_CERT):
 
         print(
-            "ERROR: EMQX CA certificate not found.",
+            f"[MQTT ERROR] Certificate not found: {CA_CERT}",
             flush=True
         )
-
-        print(
-            f"Expected certificate path: {CA_CERT}",
-            flush=True
-        )
-
         return
 
+    try:
 
-    print(
-        "EMQX CA certificate found.",
-        flush=True
-    )
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2
+        )
 
+        client.username_pw_set(
+            MQTT_USERNAME,
+            MQTT_PASSWORD
+        )
 
-    # ==============================================
-    # CREATE MQTT CLIENT
-    # ==============================================
+        client.tls_set(
+            ca_certs=CA_CERT,
+            tls_version=ssl.PROTOCOL_TLS
+        )
 
-    client = mqtt.Client(
-        mqtt.CallbackAPIVersion.VERSION2
-    )
+        client.on_connect = on_connect
+        client.on_message = on_message
 
+        print(
+            "[MQTT] Connecting to EMQX...",
+            flush=True
+        )
 
-    # ==============================================
-    # MQTT AUTHENTICATION
-    # ==============================================
+        client.connect(
+            BROKER,
+            PORT,
+            60
+        )
 
-    client.username_pw_set(
-        MQTT_USERNAME,
-        MQTT_PASSWORD
-    )
+        client.loop_forever()
 
+    except Exception as e:
 
-    # ==============================================
-    # TLS CONFIGURATION
-    # ==============================================
+        print(
+            f"[MQTT CONNECTION ERROR] {e}",
+            flush=True
+        )
 
-    client.tls_set(
-        ca_certs=CA_CERT,
-        tls_version=ssl.PROTOCOL_TLS
-    )
-
-
-    # ==============================================
-    # CALLBACKS
-    # ==============================================
-
-    client.on_connect = on_connect
-    client.on_message = on_message
-
-
-    # ==============================================
-    # CONNECT TO EMQX
-    # ==============================================
-
-    print(
-        "Connecting to EMQX MQTT broker...",
-        flush=True
-    )
-
-    client.connect(
-        BROKER,
-        PORT,
-        60
-    )
-
-
-    print(
-        "MQTT client connected successfully.",
-        flush=True
-    )
-
-
-    # ==============================================
-    # KEEP MQTT CONNECTION ALIVE
-    # ==============================================
-
-    print(
-        "Starting MQTT event loop...",
-        flush=True
-    )
-
-    client.loop_forever()
+        import traceback
+        traceback.print_exc()
 
 
 # =========================
@@ -458,10 +292,27 @@ def start_mqtt_listener():
 
 def get_latest_result():
 
+    with data_lock:
+
+        sensor_snapshot = latest_sensor_data.copy()
+        prediction_snapshot = latest_result.copy()
+
+    print(
+        f"[API] Request served | PID={os.getpid()}",
+        flush=True
+    )
+
+    print(
+        f"[API] Sensor data: {sensor_snapshot}",
+        flush=True
+    )
+
+    print(
+        f"[API] Prediction: {prediction_snapshot}",
+        flush=True
+    )
+
     return jsonify({
-
-        "sensor_data": latest_sensor_data,
-
-        "prediction": latest_result
-
+        "sensor_data": sensor_snapshot,
+        "prediction": prediction_snapshot
     })

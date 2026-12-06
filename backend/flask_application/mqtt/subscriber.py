@@ -9,6 +9,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+MQTT_USERNAME = os.getenv("MQTT_USERNAME")
+MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
+
+print("MQTT username:", repr(MQTT_USERNAME))
+print("Password loaded:", bool(MQTT_PASSWORD))
+
 
 sys.path.append(
     os.path.dirname(
@@ -30,9 +36,6 @@ PORT = int(
         "8883"
     )
 )
-
-MQTT_USERNAME = os.getenv("MQTT_USERNAME")
-MQTT_PASSWORD = os.getenv("MQTT_PASSWORD")
 
 CA_CERT = os.path.join(
     os.path.dirname(__file__),

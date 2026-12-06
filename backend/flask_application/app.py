@@ -1,6 +1,8 @@
+
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import threading
+import os
 
 from utils import predict_machine
 from routes import start_mqtt_listener, get_latest_result
@@ -48,7 +50,10 @@ def mqtt_result():
 
 def start_background_mqtt():
 
-    print("Starting MQTT background thread...", flush=True)
+    print(
+        f"[APP] Starting MQTT thread | PID={os.getpid()}",
+        flush=True
+    )
 
     mqtt_thread = threading.Thread(
         target=start_mqtt_listener,
@@ -58,11 +63,16 @@ def start_background_mqtt():
 
     mqtt_thread.start()
 
-    print("MQTT background thread started.", flush=True)
+    print(
+        f"[APP] MQTT thread started | PID={os.getpid()}",
+        flush=True
+    )
 
 
-# Start MQTT listener when Flask/Gunicorn starts
-print("Starting Flask application...", flush=True)
+print(
+    f"[APP] Flask application loaded | PID={os.getpid()}",
+    flush=True
+)
 
 start_background_mqtt()
 

@@ -18,6 +18,11 @@ __pycache__/
 *.h5
 *.onnx
 
+# Allow PredictIQ production models
+!models/failure_type_model.pkl
+!models/label_encoder.pkl
+!models/machine_failure_model.pkl
+
 # Datasets
 *.xlsx
 
@@ -36,5 +41,4 @@ frontend/dist/
 frontend/build/
 .DS_Store
 
-*.crt
 *.key
