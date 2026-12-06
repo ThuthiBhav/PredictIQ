@@ -13,6 +13,11 @@ app = Flask(__name__)
 CORS(app)
 
 
+# Track which process has started the MQTT listener
+mqtt_started_pid = None
+mqtt_start_lock = threading.Lock()
+
+
 @app.route("/")
 def home():
 
@@ -50,34 +55,53 @@ def mqtt_result():
 
 def start_background_mqtt():
 
-    print(
-        f"[APP] Starting MQTT thread | PID={os.getpid()}",
-        flush=True
-    )
+    global mqtt_started_pid
 
-    mqtt_thread = threading.Thread(
-        target=start_mqtt_listener,
-        daemon=True,
-        name="MQTTListener"
-    )
+    current_pid = os.getpid()
 
-    mqtt_thread.start()
+    with mqtt_start_lock:
 
-    print(
-        f"[APP] MQTT thread started | PID={os.getpid()}",
-        flush=True
-    )
+        # Do not start another listener in the same process
+        if mqtt_started_pid == current_pid:
+            return
+
+        print(
+            f"[APP] Starting MQTT listener inside worker | PID={current_pid}",
+            flush=True
+        )
+
+        mqtt_thread = threading.Thread(
+            target=start_mqtt_listener,
+            daemon=True,
+            name="MQTTListener"
+        )
+
+        mqtt_thread.start()
+
+        mqtt_started_pid = current_pid
+
+        print(
+            f"[APP] MQTT listener thread started | PID={current_pid}",
+            flush=True
+        )
+
+
+# This executes inside the process handling the HTTP request
+@app.before_request
+def initialize_mqtt_listener():
+
+    start_background_mqtt()
 
 
 print(
-    f"[APP] Flask application loaded | PID={os.getpid()}",
+    f"[APP] Flask application imported | PID={os.getpid()}",
     flush=True
 )
 
-start_background_mqtt()
-
 
 if __name__ == "__main__":
+
+    start_background_mqtt()
 
     app.run(
         host="0.0.0.0",
